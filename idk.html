@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Layered Air Defense Simulator — SkyShield</title>
+<style>
+  :root{
+    --bg:#0b1620; --panel:#0f2630; --accent:#2ee6a5; --muted:#9fb6c6;
+    --danger:#ff6b6b; --warn:#ffd166; --calm:#5fdcff;
+  }
+  html,body{height:100%;margin:0;background:linear-gradient(#06121a,#041016);color:#e6f7f2;font-family:Inter,system-ui,Arial}
+  .wrap{max-width:1200px;margin:12px auto;padding:12px;display:grid;grid-template-columns:1fr 360px;gap:12px}
+  .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.005));border-radius:10px;padding:12px;border:1px solid rgba(255,255,255,0.03)}
+  canvas{width:100%;height:auto;border-radius:8px;background:radial-gradient(circle at center, #052530 0%, #021618 60%);display:block}
+  h1{font-size:18px;margin:6px 0}
+  .controls{display:flex;flex-direction:column;gap:8px}
+  .row{display:flex;align-items:center;gap:8px}
+  label{min-width:150px;color:var(--muted);font-size:13px}
+  input[type=range]{flex:1}
+  button{padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:var(--accent);cursor:pointer}
+  .legend{font-size:13px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+  .dot{width:10px;height:10px;border-radius:999px;display:inline-block}
+  footer{grid-column:1/-1;text-align:center;color:var(--muted);font-size:12px;padding-top:6px}
+  small{color:var(--muted);display:block}
+  @media(max-width:1000px){.wrap{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Layered Air Defense Simulator — SkyShield</h1>
+      <canvas id="cv" width="900" height="600"></canvas>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button id="btnSpawn">Spawn Threat</button>
+        <button id="btnClear">Clear All</button>
+        <button id="btnPause">Pause</button>
+      </div>
+      <div style="margin-top:10px;color:var(--muted);font-size:13px" id="info">
+        Click canvas to spawn a threat. Use sliders to tune defense parameters for demonstration.
+      </div>
+      <div style="margin-top:8px" id="stats"></div>
+    </div>
+
+    <div class="card controls">
+      <div class="row"><label>Spawn interval (ms)</label><input id="spawnRate" type="range" min="200" max="3000" step="50" value="900"></div>
+      <div class="row"><label>Threat speed multiplier</label><input id="threatSpeed" type="range" min="0.4" max="2.5" step="0.05" value="1.0"></div>
+
+      <hr style="border:0;border-top:1px solid rgba(255,255,255,0.03)"/>
+
+      <div style="font-weight:600">Long-range Layer (Layer 1)</div>
+      <div class="row"><label>Enabled</label><input id="layer1_on" type="checkbox" checked></div>
+      <div class="row"><label>Range (px)</label><input id="layer1_range" type="range" min="200" max="900" step="10" value="680"></div>
+      <div class="row"><label>Interceptors avail.</label><input id="layer1_cap" type="range" min="1" max="20" step="1" value="6"></div>
+      <div class="row"><label>Interceptor speed</label><input id="layer1_speed" type="range" min="80" max="500" step="10" value="260"></div>
+
+      <hr style="border:0;border-top:1px solid rgba(255,255,255,0.03)"/>
+
+      <div style="font-weight:600">Mid-range Layer (Layer 2)</div>
+      <div class="row"><label>Enabled</label><input id="layer2_on" type="checkbox" checked></div>
+      <div class="row"><label>Range (px)</label><input id="layer2_range" type="range" min="120" max="600" step="10" value="360"></div>
+      <div class="row"><label>Interceptors avail.</label><input id="layer2_cap" type="range" min="2" max="30" step="1" value="10"></div>
+      <div class="row"><label>Interceptor speed</label><input id="layer2_speed" type="range" min="60" max="400" step="10" value="180"></div>
+
+      <hr style="border:0;border-top:1px solid rgba(255,255,255,0.03)"/>
+
+      <div style="font-weight:600">Short-range Layer (Layer 3)</div>
+      <div class="row"><label>Enabled</label><input id="layer3_on" type="checkbox" checked></div>
+      <div class="row"><label>Range (px)</label><input id="layer3_range" type="range" min="40" max="260" step="5" value="120"></div>
+      <div class="row"><label>Interceptors avail.</label><input id="layer3_cap" type="range" min="5" max="60" step="1" value="20"></div>
+      <div class="row"><label>Interceptor speed</label><input id="layer3_speed" type="range" min="80" max="800" step="10" value="420"></div>
+
+      <hr style="border:0;border-top:1px solid rgba(255,255,255,0.03)"/>
+      <div style="margin-top:6px"><button id="btnReset">Reset Stats</button></div>
+      <div class="legend">
+        <span><i class="dot" style="background:#2ee6a5"></i> Defender base</span>
+        <span><i class="dot" style="background:#ffd166"></i> Threat (rocket)</span>
+        <span><i class="dot" style="background:#5fdcff"></i> Threat (drone)</span>
+        <span><i class="dot" style="background:#ff6969"></i> Explosion / Intercept</span>
+      </div>
+    </div>
+
+    <footer class="card">Physics: kinematics, relative velocity, interception & probability. Demo by SkyShield team.</footer>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('cv');
+  const ctx = canvas.getContext('2d');
+  const DPR = window.devicePixelRatio || 1;
+  canvas.width = canvas.width * DPR;
+  canvas.height = canvas.height * DPR;
+  canvas.style.width = (canvas.width / DPR) + 'px';
+  canvas.style.height = (canvas.height / DPR) + 'px';
+
+  // UI refs
+  const ui = {
+    spawnRate: document.getElementById('spawnRate'),
+    threatSpeed: document.getElementById('threatSpeed'),
+    layer1_on: document.getElementById('layer1_on'),
+    layer1_range: document.getElementById('layer1_range'),
+    layer1_cap: document.getElementById('layer1_cap'),
+    layer1_speed: document.getElementById('layer1_speed'),
+    layer2_on: document.getElementById('layer2_on'),
+    layer2_range: document.getElementById('layer2_range'),
+    layer2_cap: document.getElementById('layer2_cap'),
+    layer2_speed: document.getElementById('layer2_speed'),
+    layer3_on: document.getElementById('layer3_on'),
+    layer3_range: document.getElementById('layer3_range'),
+    layer3_cap: document.getElementById('layer3_cap'),
+    layer3_speed: document.getElementById('layer3_speed'),
+    btnSpawn: document.getElementById('btnSpawn'),
+    btnClear: document.getElementById('btnClear'),
+    btnPause: document.getElementById('btnPause'),
+    btnReset: document.getElementById('btnReset'),
+    stats: document.getElementById('stats'),
+    info: document.getElementById('info'),
+  };
+
+  // Simulation state
+  let running = true;
+  let lastTick = performance.now();
+  let lastSpawn = performance.now();
+  let spawnInterval = parseInt(ui.spawnRate.value);
+  let threats = []; // {x,y,vx,vy,type,speed,hp,id}
+  let interceptors = { layer1: [], layer2: [], layer3: [] }; // active interceptors
+  let explosions = [];
+  let idCounter = 0;
+
+  // base
+  const base = { x: canvas.width/2, y: canvas.height/2 };
+
+  // stats
+  let stats = { kills:0, leaks:0, shots:0 };
+
+  // helper functions
+  const uid = ()=> (++idCounter).toString(36);
+  const rand = (a,b) => a + Math.random()*(b-a);
+  const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+  const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+
+  // spawn threat
+  function spawnThreat(x=null,y=null, forcedType=null){
+    // spawn around edges if no click coords
+    let px, py;
+    if (x===null || y===null) {
+      // random edge spawn
+      const side = Math.floor(Math.random()*4);
+      if (side===0){ px = rand(20,canvas.width-20); py = 20; }
+      else if (side===1){ px = rand(20,canvas.width-20); py = canvas.height-20; }
+      else if (side===2){ px = 20; py = rand(20,canvas.height-20); }
+      else { px = canvas.width-20; py = rand(20,canvas.height-20); }
+    } else { px = x; py = y; }
+
+    // aim toward base center with small angle randomization
+    const angleToCenter = Math.atan2(base.y-py, base.x-px);
+    const variation = rand(-0.25,0.25);
+    const angle = angleToCenter + variation;
+    const speedBase = rand(60, 180) * parseFloat(ui.threatSpeed.value); // px/sec
+    const type = forcedType || (Math.random() < 0.45 ? 'rocket' : 'drone');
+    const hp = type==='rocket' ? 140 : 80;
+    const t = { id: uid(), x: px, y: py, vx: Math.cos(angle)*speedBase, vy: Math.sin(angle)*speedBase, type, speed: speedBase, hp };
+    threats.push(t);
+  }
+
+  // interceptor object shape: {id,layer, x,y, vx, vy, speed, targetId}
+  function launchInterceptor(layer, fromPos, target){
+    const speed = parseFloat(ui[`layer${layer}_speed`].value);
+    const id = uid();
+    const i = {
+      id, layer,
+      x: fromPos.x, y: fromPos.y,
+      vx: 0, vy: 0,
+      speed,
+      targetId: target ? target.id : null,
+      age:0
+    };
+    interceptors[`layer${layer}`].push(i);
+    stats.shots++;
+    return i;
+  }
+
+  // Guidance: simple proportional lead: compute intercept velocity aiming directly at current target position but scaled to interceptor speed
+  function guideInterceptorToTarget(i, target, dt){
+    if (!target) return;
+    // relative position
+    const rx = target.x - i.x, ry = target.y - i.y;
+    const R = Math.hypot(rx,ry) || 1;
+    // target velocity
+    const tvx = target.vx, tvy = target.vy;
+    // estimate time-to-intercept (naive): t = R / (Vi + epsilon)
+    const Vi = i.speed;
+    // compute lead point: target future position = pos + v * (R / Vi)
+    const estTime = R / (Vi + 1e-6);
+    const leadX = target.x + tvx * estTime * 0.9; // 0.9 factor for dampening
+    const leadY = target.y + tvy * estTime * 0.9;
+    const dx = leadX - i.x, dy = leadY - i.y;
+    const mag = Math.hypot(dx,dy) || 1;
+    i.vx = (dx/mag) * Vi;
+    i.vy = (dy/mag) * Vi;
+  }
+
+  // decision logic: which layer intercepts which target
+  function decideAndLaunch(){
+    // For each threat, check which layer it is in and whether layer has capacity
+    const layerRanges = {
+      1: parseFloat(ui.layer1_range.value),
+      2: parseFloat(ui.layer2_range.value),
+      3: parseFloat(ui.layer3_range.value)
+    };
+    const caps = {
+      1: parseInt(ui.layer1_cap.value),
+      2: parseInt(ui.layer2_cap.value),
+      3: parseInt(ui.layer3_cap.value)
+    };
+    const on = {1:ui.layer1_on.checked, 2:ui.layer2_on.checked, 3:ui.layer3_on.checked};
+
+    // compute current active interceptors counts
+    const activeCounts = {1: interceptors.layer1.length, 2: interceptors.layer2.length, 3: interceptors.layer3.length};
+
+    // For each threat, compute distance and priority.
+    // Priority rule: rocket > drone; also closer threats get higher priority.
+    threats.forEach(th => {
+      const d = Math.hypot(th.x - base.x, th.y - base.y);
+      // find the outermost layer that can reach it (larger range includes inner ranges)
+      // Actually assign to the outermost eligible layer (prefer intercept earlier)
+      let assignedLayer = null;
+      if (on[1] && d <= layerRanges[1]) assignedLayer = 1;
+      if (on[2] && d <= layerRanges[2]) assignedLayer = 2;
+      if (on[3] && d <= layerRanges[3]) assignedLayer = 3;
+      // prefer outermost (1) to intercept earlier: choose smallest layer number where true
+      if (!assignedLayer) return;
+
+      // If an interceptor is already tracking this threat, skip
+      const alreadyAssigned = Object.values(interceptors).some(list => list.some(i => i.targetId === th.id));
+      if (alreadyAssigned) return;
+
+      // capacity check: only launch if capacity not exceeded for that layer
+      if (activeCounts[assignedLayer] < caps[assignedLayer]) {
+        // decide chance of success vs target type: rockets harder -> lower success probability
+        // but each interceptor will simulate chase; here we launch and physical intercept will determine success
+        const launchFrom = base; // all interceptors launched from base center for simplicity
+        // launch one interceptor
+        launchInterceptor(assignedLayer, {x:launchFrom.x, y:launchFrom.y}, th);
+        activeCounts[assignedLayer] += 1;
+      } else {
+        // try next inner layer if available & capacity
+        const nextLayer = assignedLayer + 1;
+        if (nextLayer <=3 && on[nextLayer] && activeCounts[nextLayer] < caps[nextLayer]) {
+          launchInterceptor(nextLayer, {x:base.x, y:base.y}, th);
+          activeCounts[nextLayer] += 1;
+        }
+      }
+    });
+  }
+
+  // main update loop
+  function update(dt){
+    // spawn new threats by timer
+    spawnInterval = parseInt(ui.spawnRate.value);
+    if (performance.now() - lastSpawn > spawnInterval) {
+      if (threats.length < 40) spawnThreat();
+      lastSpawn = performance.now();
+    }
+
+    // update threats positions
+    for (let i = threats.length -1; i>=0; i--){
+      const t = threats[i];
+      t.x += t.vx * dt;
+      t.y += t.vy * dt;
+
+      // leak check: if threat reaches circle radius < 18 px (base area)
+      const d = dist(t, base);
+      if (d < 18) {
+        // threat penetrated defenses
+        threats.splice(i,1);
+        stats.leaks++;
+        explosions.push({x: t.x, y: t.y, t:0});
+        continue;
+      }
+    }
+
+    // Layer decision & launch
+    decideAndLaunch();
+
+    // update interceptors: move & check collision with target
+    ['layer1','layer2','layer3'].forEach(layerName => {
+      const list = interceptors[layerName];
+      for (let i=list.length -1; i>=0; i--){
+        const it = list[i];
+        it.age += dt;
+        const target = threats.find(tt => tt.id === it.targetId);
+        if (!target) {
+          // if no target, fly outward a bit then expire
+          it.x += it.vx * dt; it.y += it.vy * dt;
+          if (it.age > 4.0) list.splice(i,1);
+          continue;
+        }
+        // guide interceptors to target (lead)
+        guideInterceptorToTarget(it, target, dt);
+        it.x += it.vx * dt; it.y += it.vy * dt;
+
+        // collision check: if distance small we count intercept
+        const d = Math.hypot(it.x - target.x, it.y - target.y);
+        const interceptRadius = (layerName==='layer1' ? 12 : layerName==='layer2' ? 10 : 8);
+        if (d < interceptRadius) {
+          // intercept success probability depends on relative speeds & type
+          // compute simple probability model:
+          // base probability
+          const baseProb = target.type === 'rocket' ? 0.7 : 0.9;
+          // penalty if interceptor slower than target
+          const relSpeedPenalty = (Math.max(0, target.speed - it.speed) / (target.speed + it.speed + 1)) * 0.3;
+          // distance factor (closer is better)
+          const distToBase = dist(target, base);
+          const rangeFactor = clamp(1 - distToBase / parseFloat(ui.layer1_range.value), 0.2, 1.0);
+
+          const prob = clamp(baseProb - relSpeedPenalty + 0.1*rangeFactor, 0.2, 0.98);
+          const outcome = Math.random() < prob;
+
+          // show explosion & remove both
+          explosions.push({x: target.x, y: target.y, t: 0});
+          if (outcome) {
+            // success
+            const idxT = threats.findIndex(tt => tt.id === target.id);
+            if (idxT >= 0) threats.splice(idxT,1);
+            stats.kills++;
+          } else {
+            // failed intercept (shrapnel/dud) - target continues but may change course a bit
+            // small deflection
+            target.vx += rand(-30,30); target.vy += rand(-30,30);
+          }
+          // remove interceptor
+          list.splice(i,1);
+        } else {
+          // life expiry: if an interceptor has been alive too long, remove to free capacity
+          if (it.age > 8.0) list.splice(i,1);
+        }
+      }
+    });
+
+    // update explosions life
+    for (let i = explosions.length -1; i>=0; i--){
+      explosions[i].t += dt;
+      if (explosions[i].t > 0.9) explosions.splice(i,1);
+    }
+  }
+
+  // draw
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+
+    // background radial
+    const g = ctx.createRadialGradient(base.x, base.y, 10, base.x, base.y, Math.max(canvas.width,canvas.height)/1.2);
+    g.addColorStop(0, '#042224');
+    g.addColorStop(1, '#021214');
+    ctx.fillStyle = g; ctx.fillRect(0,0,canvas.width,canvas.height);
+
+    // draw layered defense rings (outer -> inner)
+    const r1 = parseFloat(ui.layer1_range.value);
+    const r2 = parseFloat(ui.layer2_range.value);
+    const r3 = parseFloat(ui.layer3_range.value);
+
+    // outer ring (layer1)
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(46,230,165,0.16)';
+    ctx.lineWidth = 2;
+    ctx.arc(base.x, base.y, r1, 0, Math.PI*2); ctx.stroke();
+    // mid ring
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(95,220,255,0.12)';
+    ctx.lineWidth = 2;
+    ctx.arc(base.x, base.y, r2, 0, Math.PI*2); ctx.stroke();
+    // inner ring
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(255,210,100,0.14)';
+    ctx.lineWidth = 2;
+    ctx.arc(base.x, base.y, r3, 0, Math.PI*2); ctx.stroke();
+
+    // draw base
+    ctx.beginPath();
+    ctx.fillStyle = '#2ee6a5'; ctx.arc(base.x, base.y, 18,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.font = '14px system-ui'; ctx.fillText('BASE', base.x-20, base.y+5);
+
+    // draw threats
+    for (const t of threats){
+      ctx.beginPath();
+      ctx.fillStyle = t.type==='rocket' ? '#ffd166' : '#5fdcff';
+      ctx.arc(t.x, t.y, t.type==='rocket'?8:6, 0, Math.PI*2);
+      ctx.fill();
+      // velocity vector (short)
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.lineTo(t.x - t.vx*0.06, t.y - t.vy*0.06); ctx.stroke();
+    }
+
+    // draw interceptors
+    ['layer1','layer2','layer3'].forEach((ln, idx) => {
+      const col = idx===0 ? 'rgba(255,150,130,0.95)' : idx===1 ? 'rgba(160,255,180,0.95)' : 'rgba(255,110,180,0.95)';
+      for (const it of interceptors[ln]){
+        ctx.beginPath();
+        ctx.fillStyle = col;
+        ctx.arc(it.x, it.y, ln==='layer1'?5:ln==='layer2'?4:3, 0, Math.PI*2);
+        ctx.fill();
+      }
+    });
+
+    // explosions
+    for (const e of explosions){
+      const alpha = 1 - e.t/0.9;
+      const r = 6 + 36 * (e.t/0.9);
+      ctx.beginPath(); ctx.fillStyle = `rgba(255,120,80,${alpha})`; ctx.arc(e.x, e.y, r, 0, Math.PI*2); ctx.fill();
+    }
+
+    // HUD stats (scaled to CSS px)
+    const scale = 1 / DPR;
+    ctx.save();
+    ctx.scale(1/DPR, 1/DPR);
+    ctx.fillStyle = '#dff6ea';
+    ctx.font = '14px system-ui';
+    const cssKills = `Kills: ${stats.kills}  Leaks: ${stats.leaks}  Shots: ${stats.shots}`;
+    ctx.fillText(cssKills, 12*DPR, 22*DPR);
+    ctx.fillStyle = '#9fb6c6';
+    ctx.fillText('Layer1 range: '+Math.round(r1/DPR)+'px  Layer2: '+Math.round(r2/DPR)+'px  Layer3: '+Math.round(r3/DPR)+'px', 12*DPR, 40*DPR);
+    ctx.restore();
+  }
+
+  // main loop
+  let then = performance.now();
+  function loop(now){
+    if (!running){ requestAnimationFrame(loop); then = now; return; }
+    const dt = Math.min(0.05, (now - then)/1000); then = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // event handlers
+  ui.btnSpawn.addEventListener('click', ()=> spawnThreat());
+  ui.btnClear.addEventListener('click', ()=> { threats = []; interceptors = {layer1:[],layer2:[],layer3:[]}; explosions=[]; });
+  ui.btnReset.addEventListener('click', ()=> { stats = {kills:0,leaks:0,shots:0}; });
+  ui.btnPause.addEventListener('click', ()=> { running = !running; ui.btnPause.textContent = running ? 'Pause' : 'Resume'; });
+
+  // spawn on click
+  canvas.addEventListener('click', (e) => {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) * DPR;
+    const y = (e.clientY - r.top) * DPR;
+    spawnThreat(x,y);
+  });
+
+  // start seeding some threats
+  for (let i=0;i<3;i++) spawnThreat();
+
+  requestAnimationFrame(loop);
+
+  // educational notes (console)
+  console.log('Layered defense sim running. Use sliders to tune layers. Click canvas to spawn threat.');
+
+  // Expose simple API for console debugging
+  window.SkyShield = {
+    spawnThreat, threats, interceptors, stats
+  };
+
+})();
+</script>
+</body>
+</html>
